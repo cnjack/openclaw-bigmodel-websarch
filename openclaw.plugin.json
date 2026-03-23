@@ -30,6 +30,15 @@
         "minimum": 1,
         "maximum": 50,
         "description": "Default number of results to return"
+      },
+      "searchProvider": {
+        "type": "string",
+        "enum": ["bigmodel", "tavily"],
+        "description": "Search provider to use: bigmodel (default) or tavily"
+      },
+      "tavilyApiKey": {
+        "type": "string",
+        "description": "Tavily API key for web search (required when searchProvider is 'tavily')"
       }
     }
   },
@@ -46,6 +55,15 @@
     "defaultCount": {
       "label": "Default Result Count",
       "help": "Default number of results to return (1-50)"
+    },
+    "searchProvider": {
+      "label": "Search Provider",
+      "help": "Search provider to use: bigmodel (default) or tavily"
+    },
+    "tavilyApiKey": {
+      "label": "Tavily API Key",
+      "help": "API key from https://app.tavily.com (required when searchProvider is 'tavily')",
+      "sensitive": true
     }
   }
 }

@@ -4,6 +4,8 @@ interface PluginConfig {
     apiKey?: string;
     defaultSearchEngine?: "search_std" | "search_pro" | "search_pro_sogou" | "search_pro_quark";
     defaultCount?: number;
+    searchProvider?: "bigmodel" | "tavily";
+    tavilyApiKey?: string;
 }
 /**
  * BigModel Web Search plugin for OpenClaw
@@ -28,6 +30,15 @@ declare const bigmodelWebSearchPlugin: {
             defaultCount: {
                 label: string;
                 help: string;
+            };
+            searchProvider: {
+                label: string;
+                help: string;
+            };
+            tavilyApiKey: {
+                label: string;
+                help: string;
+                sensitive: boolean;
             };
         };
     };
