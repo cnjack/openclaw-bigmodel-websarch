@@ -317,6 +317,18 @@ const bigmodelWebSearchPlugin = {
                 const tavilyKey = pluginConfig.tavilyApiKey ?? process.env.TAVILY_API_KEY;
                 const useTavily = provider === "tavily" && tavilyKey;
 
+                if (provider === "tavily" && !tavilyKey) {
+                    return {
+                        content: [
+                            {
+                                type: "text" as const,
+                                text: "Error: Tavily API key is not configured. Please set it in plugin config (plugins.entries.bigmodel-web-search.config.tavilyApiKey) or TAVILY_API_KEY environment variable.",
+                            },
+                        ],
+                        details: { error: true, message: "Tavily API key not configured" },
+                    };
+                }
+
                 if (!useTavily) {
                     // Get BigModel API key from plugin config or environment variable
                     const apiKey = pluginConfig.apiKey ?? process.env.BIGMODEL_API_KEY;

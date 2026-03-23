@@ -1,4 +1,5 @@
 import { Type } from "@sinclair/typebox";
+import { tavily } from "@tavily/core";
 // Plugin config schema
 const pluginConfigSchema = {
     parse(value) {
@@ -7,7 +8,7 @@ const pluginConfigSchema = {
         }
         const cfg = value;
         // Validate allowed keys
-        const allowedKeys = ["enabled", "apiKey", "defaultSearchEngine", "defaultCount"];
+        const allowedKeys = ["enabled", "apiKey", "defaultSearchEngine", "defaultCount", "searchProvider", "tavilyApiKey"];
         const unknownKeys = Object.keys(cfg).filter(k => !allowedKeys.includes(k));
         if (unknownKeys.length > 0) {
             throw new Error(`Unknown config keys: ${unknownKeys.join(", ")}`);
@@ -26,6 +27,10 @@ const pluginConfigSchema = {
                 cfg.defaultCount <= 50
                 ? cfg.defaultCount
                 : undefined,
+            searchProvider: cfg.searchProvider === "bigmodel" || cfg.searchProvider === "tavily"
+                ? cfg.searchProvider
+                : undefined,
+            tavilyApiKey: typeof cfg.tavilyApiKey === "string" ? cfg.tavilyApiKey : undefined,
         };
     },
     uiHints: {
@@ -41,6 +46,15 @@ const pluginConfigSchema = {
         defaultCount: {
             label: "Default Result Count",
             help: "Default number of results to return (1-50)",
+        },
+        searchProvider: {
+            label: "Search Provider",
+            help: "Search provider to use: bigmodel (default) or tavily",
+        },
+        tavilyApiKey: {
+            label: "Tavily API Key",
+            help: "API key from https://app.tavily.com (required when searchProvider is 'tavily')",
+            sensitive: true,
         },
     },
 };
@@ -123,6 +137,49 @@ async function performWebSearch(params, apiKey) {
     return data;
 }
 /**
+ * Map BigModel recency filter to Tavily time_range
+ */
+function mapRecencyToTimeRange(recency) {
+    switch (recency) {
+        case "oneDay":
+            return "day";
+        case "oneWeek":
+            return "week";
+        case "oneMonth":
+            return "month";
+        case "oneYear":
+            return "year";
+        default:
+            return undefined;
+    }
+}
+/**
+ * Perform web search using Tavily API and map results to SearchResultItem shape
+ */
+async function performTavilySearch(params, apiKey) {
+    const client = tavily({ apiKey });
+    const timeRange = mapRecencyToTimeRange(params.search_recency_filter);
+    const includeDomains = params.search_domain_filter
+        ? [params.search_domain_filter]
+        : undefined;
+    const response = await client.search(params.query, {
+        maxResults: params.count ?? 10,
+        ...(timeRange && { timeRange }),
+        ...(includeDomains && { includeDomains }),
+    });
+    const searchResults = (response.results ?? []).map((r) => ({
+        title: r.title ?? "",
+        content: r.content ?? "",
+        link: r.url ?? "",
+        publish_date: r.publishedDate,
+    }));
+    return {
+        id: "",
+        created: Date.now(),
+        search_result: searchResults,
+    };
+}
+/**
  * Format search results for LLM consumption
  */
 function formatSearchResults(results) {
@@ -161,27 +218,78 @@ const bigmodelWebSearchPlugin = {
             description: "Search the web using BigModel AI search engine. Returns structured search results with titles, URLs, and content summaries optimized for AI processing. Supports multiple search engines (standard, pro, Sogou, Quark) and time/domain filters.",
             parameters: WebSearchParameters,
             async execute(_id, params) {
-                // Get API key from plugin config or environment variable
-                const apiKey = pluginConfig.apiKey ?? process.env.BIGMODEL_API_KEY;
-                if (!apiKey) {
+                // Determine which search provider to use
+                const provider = pluginConfig.searchProvider ?? "bigmodel";
+                const tavilyKey = pluginConfig.tavilyApiKey ?? process.env.TAVILY_API_KEY;
+                const useTavily = provider === "tavily" && tavilyKey;
+                if (provider === "tavily" && !tavilyKey) {
                     return {
                         content: [
                             {
                                 type: "text",
-                                text: "Error: BigModel API key is not configured. Please set it in plugin config (plugins.entries.bigmodel-web-search.config.apiKey) or BIGMODEL_API_KEY environment variable.",
+                                text: "Error: Tavily API key is not configured. Please set it in plugin config (plugins.entries.bigmodel-web-search.config.tavilyApiKey) or TAVILY_API_KEY environment variable.",
                             },
                         ],
-                        details: { error: true, message: "API key not configured" },
+                        details: { error: true, message: "Tavily API key not configured" },
                     };
                 }
-                // Apply plugin config defaults
+                if (!useTavily) {
+                    // Get BigModel API key from plugin config or environment variable
+                    const apiKey = pluginConfig.apiKey ?? process.env.BIGMODEL_API_KEY;
+                    if (!apiKey) {
+                        return {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: "Error: BigModel API key is not configured. Please set it in plugin config (plugins.entries.bigmodel-web-search.config.apiKey) or BIGMODEL_API_KEY environment variable.",
+                                },
+                            ],
+                            details: { error: true, message: "API key not configured" },
+                        };
+                    }
+                    // Apply plugin config defaults
+                    const searchParams = {
+                        ...params,
+                        search_engine: params.search_engine ?? pluginConfig.defaultSearchEngine ?? "search_std",
+                        count: params.count ?? pluginConfig.defaultCount ?? 10,
+                    };
+                    try {
+                        const response = await performWebSearch(searchParams, apiKey);
+                        const formattedResults = formatSearchResults(response.search_result);
+                        return {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: `## Web Search Results for: "${params.query}"\n\n${formattedResults}`,
+                                },
+                            ],
+                            details: {
+                                query: params.query,
+                                resultCount: response.search_result.length,
+                                searchEngine: searchParams.search_engine,
+                            },
+                        };
+                    }
+                    catch (error) {
+                        const errorMessage = error instanceof Error ? error.message : String(error);
+                        return {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: `Error performing web search: ${errorMessage}`,
+                                },
+                            ],
+                            details: { error: true, message: errorMessage },
+                        };
+                    }
+                }
+                // Use Tavily search provider
                 const searchParams = {
                     ...params,
-                    search_engine: params.search_engine ?? pluginConfig.defaultSearchEngine ?? "search_std",
                     count: params.count ?? pluginConfig.defaultCount ?? 10,
                 };
                 try {
-                    const response = await performWebSearch(searchParams, apiKey);
+                    const response = await performTavilySearch(searchParams, tavilyKey);
                     const formattedResults = formatSearchResults(response.search_result);
                     return {
                         content: [
@@ -193,7 +301,7 @@ const bigmodelWebSearchPlugin = {
                         details: {
                             query: params.query,
                             resultCount: response.search_result.length,
-                            searchEngine: searchParams.search_engine,
+                            searchProvider: "tavily",
                         },
                     };
                 }
@@ -203,7 +311,7 @@ const bigmodelWebSearchPlugin = {
                         content: [
                             {
                                 type: "text",
-                                text: `Error performing web search: ${errorMessage}`,
+                                text: `Error performing Tavily web search: ${errorMessage}`,
                             },
                         ],
                         details: { error: true, message: errorMessage },
