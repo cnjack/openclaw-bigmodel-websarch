@@ -19,7 +19,8 @@
   "license": "MIT",
   "packageManager": "pnpm@10.29.2",
   "dependencies": {
-    "@sinclair/typebox": "^0.34.33"
+    "@sinclair/typebox": "^0.34.33",
+    "@tavily/core": "^0.7.2"
   },
   "devDependencies": {
     "@types/node": "^25.2.2",
